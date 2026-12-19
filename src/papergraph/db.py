@@ -1,59 +1,30 @@
-"""Postgres connections: a pool for the API, single connections for batch jobs."""
+"""The connection to Postgres, and the creation of the tables (`make tables`)."""
 
-import re
+import os
+from pathlib import Path
 
 import psycopg
-from psycopg_pool import ConnectionPool
 
-from papergraph.config import get_settings
+URL = os.environ.get("DATABASE_URL", "postgresql://papergraph:papergraph@localhost:5432/papergraph")
 
-
-def create_pool() -> ConnectionPool:
-    # open=False: the pool connects lazily, so the API can start (and report
-    # "not ready") even while the database is still booting.
-    # autocommit: each statement commits on its own, so a `conn.transaction()`
-    # in the retrievers is a real transaction and SET LOCAL settings never leak
-    # into the next request that reuses the connection.
-    return ConnectionPool(
-        get_settings().database_url,
-        min_size=1,
-        max_size=10,
-        open=False,
-        kwargs={"autocommit": True},
-    )
+# pgvector settings. ef_search: candidates the vector index looks at (more = more
+# accurate). iterative_scan: look at more of them if the filters reject too many.
+VECTOR_SETTINGS = "-c hnsw.ef_search=100 -c hnsw.iterative_scan=relaxed_order"
 
 
-def check_database(pool: ConnectionPool) -> bool:
-    """True if Postgres answers and the pgvector extension is installed."""
-    try:
-        with pool.connection(timeout=2) as conn:
-            row = conn.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'").fetchone()
-            return row is not None
-    except Exception:
-        return False
-
-
-# Schema names are spliced into SQL (search_path cannot be a bind parameter), so
-# only plain lowercase identifiers are accepted.
-_SCHEMA_RE = re.compile(r"[a-z_][a-z0-9_]*")
-
-
-def search_path(schema: str) -> str:
-    """The search_path for a corpus namespace: its schema first, then public.
-
-    Unqualified table names resolve to the first schema, so the same SQL reads
-    `bench_litsearch.papers` or `public.papers` depending on the connection.
-    public stays on the path for the pgvector extension's `vector` type.
-    """
-    if not _SCHEMA_RE.fullmatch(schema):
-        raise ValueError(f"invalid schema name: {schema!r}")
-    return "public" if schema == "public" else f"{schema}, public"
-
-
-def connect(schema: str = "public", *, autocommit: bool = False) -> psycopg.Connection:
-    """A connection whose unqualified table names resolve inside `schema`."""
+def connect(schema: str = "public") -> psycopg.Connection:
+    """Open a connection. `schema` chooses the set of tables: `public` holds the arXiv
+    papers, `bench_litsearch` holds the benchmark's papers in the same tables."""
     return psycopg.connect(
-        get_settings().database_url,
-        autocommit=autocommit,
-        options=f"-c search_path={search_path(schema).replace(' ', '')}",
+        URL, autocommit=True, options=f"{VECTOR_SETTINGS} -c search_path={schema},public"
     )
+
+
+def create_tables(schema: str = "public") -> None:
+    with connect(schema) as conn:
+        conn.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+        conn.execute(Path(__file__).with_name("schema.sql").read_text())
+
+
+if __name__ == "__main__":
+    create_tables()

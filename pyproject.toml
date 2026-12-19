@@ -1,37 +1,31 @@
 [project]
 name = "papergraph"
 version = "0.1.0"
-description = "Find research papers that match your interests: hybrid retrieval, citation graph, reranking, rigorous evals."
+description = "Search machine-learning papers in plain language: LLM query parsing, hybrid retrieval, rigorous evals."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 license = "MIT"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",
-    "pydantic-settings>=2.6",
-    "psycopg[binary,pool]>=3.2",
+    "psycopg[binary]>=3.2",
     "pgvector>=0.5.1",
-    "pyyaml>=6.0.3",
     "numpy>=2.5.4",
-    "httpx>=0.28.1",
-    "langchain>=1.5.2",
+    "httpx>=0.28",
     "langchain-ollama>=1.1.0",
 ]
 
 [dependency-groups]
 bench = [
-    "huggingface-hub>=0.34",  # HfFileSystem; capped <1.0 by transformers 4.x (embed)
+    "huggingface-hub>=0.34",  # HfFileSystem; capped <1.0 by transformers 4.x
     "pyarrow>=26.0.1",
 ]
 dev = [
     "pytest>=8.3",
-    "httpx>=0.28",
     "ruff>=0.8",
     "mypy>=1.13",
-    "types-pyyaml>=6.0.12.20261103",
 ]
 embed = [
-    "adapters==1.3.0",
     "sentence-transformers>=5.7,<6",
 ]
 
@@ -59,7 +53,7 @@ packages = ["papergraph"]
 # huggingface_hub) aren't installed in CI or the api image, and pgvector ships
 # no type hints.
 [[tool.mypy.overrides]]
-module = ["sentence_transformers", "torch", "pgvector.*", "pyarrow.*", "huggingface_hub", "adapters", "transformers"]
+module = ["sentence_transformers", "torch", "pgvector.*", "pyarrow.*", "huggingface_hub"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

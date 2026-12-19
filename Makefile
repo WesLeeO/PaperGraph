@@ -1,102 +1,72 @@
-.PHONY: help setup data doctor agent-model install up down logs ps nuke migrate ingest embed bench-litsearch eval compare serve agent psql test lint format check
+# Run `make` to see the commands.
+.PHONY: help data setup serve db tables load embed psql down bench eval eval-parser compare check test-live format
 
-help:  ## Show available commands
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
+help:
+	@grep -E '^[a-z-]+:.*## ' Makefile | awk -F ':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
 
-# --- Getting started -------------------------------------------------------------
+# --- Use it ---
 
-DATA_FILE := data/raw/arxiv-metadata-oai-snapshot.json
-FROM_YEAR ?= 2026
+data:  ## Download the arXiv papers from Kaggle (5 GB)
+	test -f data/raw/arxiv-metadata-oai-snapshot.json || \
+	uvx --with six kaggle datasets download -d Cornell-University/arxiv -p data/raw --unzip
 
-setup:  ## One command: database + papers + indexes (FROM_YEAR=2026 by default; FROM_YEAR= for all)
-	@test -f .env || (cp .env.example .env && echo "created .env from .env.example")
-	@test -f $(DATA_FILE) || (echo "Missing $(DATA_FILE): run 'make data' or see README (Get the data)." && exit 1)
-	docker compose up -d --wait db
-	uv sync --group embed
-	uv run python -m papergraph.migrate
-	uv run python -m papergraph.ingest.load $(if $(FROM_YEAR),--from-year $(FROM_YEAR))
-	uv run python -m papergraph.retrieval.bm25
-	uv run --group embed python -m papergraph.ingest.embed
-	@command -v ollama >/dev/null && $(MAKE) agent-model || echo "Ollama not found: search works; install Ollama for the research agent (see README)."
-	@echo "Setup done. Start the app with: make serve  ->  http://localhost:8080"
-
-# --with six: the kaggle CLI imports `six` without declaring it as a dependency.
-data:  ## Download the arXiv metadata snapshot from Kaggle (1.75 GB zip, ~5 GB unzipped)
-	@if [ -f $(DATA_FILE) ]; then echo "already have $(DATA_FILE)"; else \
-	  mkdir -p data/raw && uvx --with six kaggle datasets download -d Cornell-University/arxiv -p data/raw --unzip; fi
-
-doctor:  ## Check prerequisites and setup progress, with fixes for anything missing
-	uv run python -m papergraph.doctor
-
-agent-model:  ## Download the research agent's local model (Qwen3 8B, ~5 GB) into Ollama
+setup:  ## Do everything: database, papers, LLM, embeddings (FROM_YEAR=2026)
 	ollama pull qwen3:8b
+	$(MAKE) tables load embed
 
-# --- Development -------------------------------------------------------------------
+serve: db  ## Start the app at http://localhost:8080
+	uv run --group embed uvicorn papergraph.api:app --port 8080
 
-install:  ## Install Python deps locally (incl. dev tools)
-	uv sync
+# --- The database ---
+# "load: db" means: run `make db` first, then load.
 
-up:  ## Build and start the stack in the background
-	docker compose up -d --build --wait
+db:  ## Start the database (the commands that need it do this for you)
+	docker compose up -d --wait db
 
-down:  ## Stop the stack (keeps the database volume)
-	docker compose down
+tables: db  ## Create the tables and indexes (schema.sql)
+	uv run python -m papergraph.db
 
-logs:  ## Follow logs from all services
-	docker compose logs -f
+FROM_YEAR ?= 2026
+load: db  ## Load the papers published since FROM_YEAR
+	uv run python -m papergraph.load --from-year $(FROM_YEAR)
 
-ps:  ## Show service status and health
-	docker compose ps
+embed: db  ## Compute the missing embeddings (slow; can be stopped and continued)
+	uv run --group embed python -m papergraph.embed
 
-nuke:  ## Stop the stack AND delete the database volume
-	docker compose down -v
-
-migrate:  ## Apply pending database migrations (inside the api image)
-	docker compose run --rm --build api python -m papergraph.migrate
-
-LIMIT ?=
-ingest:  ## Load arXiv ML papers into Postgres (LIMIT=5000 for a quick run)
-	docker compose run --rm --build ingest python -m papergraph.ingest.load $(if $(LIMIT),--limit $(LIMIT))
-
-embed:  ## Embed papers on the host GPU with the product model (needs `make up`; MODEL=bge-small, LIMIT=5000)
-	uv run --group embed python -m papergraph.ingest.embed $(if $(MODEL),--model $(MODEL)) $(if $(LIMIT),--limit $(LIMIT))
-
-bench-litsearch:  ## Load, index (BM25) and embed LitSearch into schema bench_litsearch (needs `make up`)
-	uv run --group bench python -m papergraph.evals.benchmarks.litsearch
-	uv run python -m papergraph.retrieval.bm25 --schema bench_litsearch
-	uv run --group embed python -m papergraph.ingest.embed --schema bench_litsearch --model bge-small
-	uv run --group embed python -m papergraph.ingest.embed --schema bench_litsearch --model specter2
-	uv run --group embed python -m papergraph.ingest.embed --schema bench_litsearch --model qwen3-0.6b
-
-CONFIG ?= configs/baseline.yaml
-BENCH ?= litsearch
-SPLIT ?= dev
-eval:  ## Run an eval: CONFIG=configs/x.yaml BENCH=litsearch [SPLIT=dev] [LIMIT=50]
-	uv run --group embed python -m papergraph.evals.runner --config $(CONFIG) --bench $(BENCH) --split $(SPLIT) $(if $(LIMIT),--limit $(LIMIT))
-
-compare:  ## Paired diff of two runs: A=reports/runs/<a> B=reports/runs/<b>
-	uv run python -m papergraph.evals.compare $(A) $(B)
-
-serve:  ## Web UI + API on the host (Mac GPU) at http://localhost:8080; needs `make up` and `ollama serve`
-	PAPERGRAPH_WARMUP=1 uv run --group embed uvicorn papergraph.api.main:app --host 127.0.0.1 --port 8080
-
-Q ?=
-agent:  ## Research agent in the terminal: make agent Q="your question"
-	uv run --group embed python -m papergraph.agent "$(Q)"
-
-psql:  ## Open a SQL shell on the database
+psql: db  ## Open a SQL shell
 	docker compose exec db psql -U papergraph
 
-test:  ## Run unit tests (no Docker, network or API key needed)
-	uv run pytest
+down:  ## Stop the database (the data is kept)
+	docker compose down
 
-lint:  ## Lint, format-check and type-check
+# --- Measure it ---
+
+bench: db  ## Load and embed the LitSearch benchmark
+	uv run --group bench python -m papergraph.evals.litsearch
+	uv run --group embed python -m papergraph.embed bench_litsearch
+
+RETRIEVER ?= hybrid
+SPLIT ?= dev
+eval: db  ## Score a search: RETRIEVER=bm25, dense or hybrid
+	uv run --group embed python -m papergraph.evals.evaluate --retriever $(RETRIEVER) --split $(SPLIT)
+
+compare:  ## Compare two runs: A=<folder> B=<folder>
+	uv run python -m papergraph.evals.compare $(A) $(B)
+
+eval-parser:  ## Score the LLM on 30 hand-labeled queries
+	uv run python -m papergraph.evals.parser
+
+# --- Check the code ---
+
+check:  ## Style, types and tests (what CI runs)
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run mypy
+	uv run pytest
 
-format:  ## Auto-fix lint issues and format code
+test-live: db  ## Tests with the real database and models
+	LIVE=1 uv run --group embed pytest tests/test_live.py
+
+format:  ## Fix the style
 	uv run ruff check --fix .
 	uv run ruff format .
-
-check: lint test  ## What CI runs

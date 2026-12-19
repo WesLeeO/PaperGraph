@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PaperGraph</title>
+<style>
+  :root { --bg: #09090b; --surface: #121216; --line: #26262f; --text: #ececf1; --muted: #8e8e9c;
+          --accent: #8b9bff; --teal: #6ee7d8; --warn: #f0b45a; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 880px; padding: 32px 16px 80px; background: var(--bg); color: var(--text);
+         font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+  h1 { margin: 0 0 20px; font-size: 22px; letter-spacing: -.02em; }
+  h1 span, .chip b, summary { color: var(--accent); }
+  form { display: flex; gap: 8px; }
+  input { flex: 1; min-width: 0; padding: 12px 14px; font: inherit; color: var(--text); background: var(--surface);
+          border: 1px solid var(--line); border-radius: 10px; }
+  button { padding: 0 18px; font: inherit; font-weight: 600; color: #0b0b14; background: var(--accent);
+           border: 0; border-radius: 10px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0 0; }
+  .chip { padding: 3px 10px; font-size: 13px; border: 1px solid var(--line); border-radius: 999px; }
+  #status { margin: 14px 2px 4px; font-size: 13px; color: var(--muted); }
+  .warn { color: var(--warn); }
+  article { margin-top: 10px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+  h2 { margin: 0 0 4px; font-size: 15.5px; line-height: 1.35; }
+  h2 a { color: inherit; text-decoration: none; }
+  h2 a:hover { color: var(--accent); }
+  .venue { margin-left: 6px; font-size: 12px; color: var(--teal); }
+  .byline, summary { font-size: 13px; color: var(--muted); }
+  details { margin-top: 6px; font-size: 14px; }
+  summary { cursor: pointer; }
+</style>
+</head>
+<body>
+<h1>Paper<span>Graph</span></h1>
+<form id="form">
+  <input id="q" maxlength="500" required autofocus aria-label="Search"
+         placeholder="world models by Yann LeCun since 2024, diffusion at ICLR 2025…">
+  <button id="go">Search</button>
+</form>
+<div id="chips"></div>
+<div id="status" role="status"></div>
+<div id="results"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+// New element with a class and text (textContent, never innerHTML: paper text can't inject code)
+function el(tag, className = "", text = "") {
+  const e = document.createElement(tag);
+  e.className = className;
+  e.textContent = text;
+  return e;
+}
+
+// How the LLM read the query: one chip per filled field
+function showParsed(p) {
+  const years = p.year_from === p.year_to ? p.year_from : `${p.year_from ?? "…"} – ${p.year_to ?? "…"}`;
+  const fields = { Topic: p.topic, Author: p.author, Venue: p.venues.join(", "), Years: years };
+  for (const [name, value] of Object.entries(fields)) {
+    if (!value) continue;
+    const chip = el("span", "chip");
+    chip.append(el("b", "", name + " "), value);
+    $("chips").append(chip);
+  }
+}
+
+// One result card
+function card(p) {
+  const article = el("article"), title = el("h2"), link = el("a", "", p.title);
+  link.href = `https://arxiv.org/abs/${p.id}`;
+  link.target = "_blank";
+  title.append(link);
+  if (p.venue) title.append(el("span", "venue", `${p.venue} ${p.venue_year ?? ""}`));
+  const authors = p.authors.slice(0, 4).join(", ") + (p.authors.length > 4 ? " et al." : "");
+  const abstract = el("details");
+  abstract.append(el("summary", "", "Abstract"), p.abstract);
+  article.append(title, el("div", "byline", `${authors} · ${p.published.slice(0, 4)} · ${p.id}`), abstract);
+  return article;
+}
+
+function setStatus(text, warn = false) {
+  $("status").textContent = text;
+  $("status").className = warn ? "warn" : "";
+}
+
+$("form").addEventListener("submit", async (event) => {
+  event.preventDefault();  // no page reload
+  $("chips").replaceChildren();
+  $("results").replaceChildren();
+  $("go").disabled = true;
+  setStatus("Searching…");
+  try {
+    const response = await fetch("/api/search?" + new URLSearchParams({ q: $("q").value }));
+    const body = await response.json().catch(() => ({}));  // an error page isn't JSON
+    if (!response.ok) throw new Error(body.detail ?? `the server answered ${response.status}`);
+    const { parsed, papers } = body;
+    showParsed(parsed);
+    $("results").append(...papers.map(card));
+    setStatus(papers.length ? `${papers.length} papers` : "No papers found.");
+  } catch (error) {
+    setStatus(`Search failed: ${error.message}`, true);
+  } finally {
+    $("go").disabled = false;
+  }
+});
+</script>
+</body>
+</html>

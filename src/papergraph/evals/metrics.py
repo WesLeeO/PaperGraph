@@ -1,78 +1,44 @@
-"""Per-query retrieval metrics. Averaging and confidence intervals live in stats.py.
+"""How good is a ranking? Each function scores one question: 0 is bad, 1 is perfect.
 
-Conventions shared by every function:
-- `ranked` is the system's output, best first. If an id appears more than once,
-  only its first occurrence counts (a buggy retriever must not score twice).
-- A query with no relevant documents raises ValueError: it cannot be scored,
-  and silently returning 0 or 1 would bias the mean. The runner drops such
-  queries and logs how many.
-- `k` must be >= 1. A `k` larger than len(ranked) is fine: missing ranks count
-  as non-relevant.
+ranked: the ids a search returned, best first.   relevant: the ids of the right answers.
 """
 
 import math
-from collections.abc import Collection, Mapping, Sequence
+
+import numpy as np
 
 
-def _dedup(ranked: Sequence[str]) -> list[str]:
-    """`ranked` with repeats removed, keeping each id's first (best) position."""
-    return list(dict.fromkeys(ranked))  # dicts keep insertion order
+def recall(ranked: list[str], relevant: set[str], k: int) -> float:
+    """The share of the right answers that are in the first k results."""
+    return len(relevant & set(ranked[:k])) / len(relevant)
 
 
-def _check_k(k: int) -> None:
-    if k < 1:
-        raise ValueError(f"k must be >= 1, got {k}")
-
-
-def recall_at_k(ranked: Sequence[str], relevant: Collection[str], k: int) -> float:
-    """Fraction of the relevant documents found in the top k.
-
-    |relevant ∩ top-k| / |relevant|
-    """
-    _check_k(k)
-    if not relevant:
-        raise ValueError("query has no relevant documents")
-    relevant = set(relevant)  # O(1) membership, and repeats in the labels count once
-    hits = sum(doc in relevant for doc in _dedup(ranked)[:k])
-    return hits / len(relevant)
-
-
-def reciprocal_rank(ranked: Sequence[str], relevant: Collection[str]) -> float:
-    """1 / rank of the first relevant document (ranks start at 1); 0.0 if none.
-
-    MRR is the mean of this over queries.
-    """
-    if not relevant:
-        raise ValueError("query has no relevant documents")
-    relevant = set(relevant)
-    for rank, doc in enumerate(_dedup(ranked), start=1):
-        if doc in relevant:
-            return 1 / rank
+def mrr(ranked: list[str], relevant: set[str]) -> float:
+    """1 / the position of the first right answer (0 if there is none)."""
+    for position, paper_id in enumerate(ranked, start=1):
+        if paper_id in relevant:
+            return 1 / position
     return 0.0
 
 
-def _dcg(gains: Sequence[float]) -> float:
-    """Discounted cumulative gain of gains listed in rank order (rank 1 first)."""
-    return sum(g / math.log2(rank + 1) for rank, g in enumerate(gains, start=1))
+def ndcg(ranked: list[str], relevant: set[str], k: int) -> float:
+    """Right answers count more near the top. Divided by the score of a perfect ranking."""
+
+    def weight(position: int) -> float:
+        return 1 / math.log2(position + 1)
+
+    score = sum(weight(i) for i, p in enumerate(ranked[:k], start=1) if p in relevant)
+    perfect = sum(weight(i) for i in range(1, min(len(relevant), k) + 1))
+    return score / perfect
 
 
-def ndcg_at_k(ranked: Sequence[str], gains: Mapping[str, float], k: int) -> float:
-    """Normalized discounted cumulative gain at k.
+def confidence_interval(values: list[float]) -> tuple[float, float]:
+    """Where the true average probably is (95%), given only these questions.
 
-    `gains` maps doc id -> relevance grade. Binary benchmarks (LitSearch) pass
-    1.0 for each relevant doc; ids missing from `gains`, or with gain 0, are
-    non-relevant.
-
-    DCG@k  = sum over ranks i = 1..k of gain(doc at i) / log2(i + 1)
-    IDCG@k = the same sum for the best possible ranking: all gains, sorted
-             descending, truncated to k
-    nDCG@k = DCG@k / IDCG@k
-
-    Linear gain (not 2^gain - 1), to match trec_eval / BEIR numbers.
+    Bootstrap: draw as many questions at random, with repeats, and take the average.
+    Do it 10,000 times, and keep the middle 95% of the averages.
     """
-    _check_k(k)
-    ideal = sorted((g for g in gains.values() if g > 0), reverse=True)[:k]
-    if not ideal:
-        raise ValueError("query has no relevant documents")
-    actual = [gains.get(doc, 0.0) for doc in _dedup(ranked)[:k]]
-    return _dcg(actual) / _dcg(ideal)
+    x = np.array(values)
+    draws = np.random.default_rng(seed=0).integers(0, len(x), size=(10_000, len(x)))
+    low, high = np.quantile(x[draws].mean(axis=1), [0.025, 0.975])
+    return float(low), float(high)

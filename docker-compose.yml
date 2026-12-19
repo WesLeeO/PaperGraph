@@ -2,25 +2,30 @@ name: papergraph
 
 services:
   db:
-    image: pgvector/pgvector:pg16
+    # Postgres 16 with two extensions: pgvector (embeddings) and pg_search (BM25).
+    image: paradedb/paradedb:0.28.2-pg16
+    # These extensions only work if Postgres loads them at startup (the image needs all three).
+    command: ["postgres", "-c", "shared_preload_libraries=pg_search,pg_cron,pg_stat_statements",
+              "-c", "paradedb.planner_warnings=off"]  # performance hints, noisy in psql
     # Parallel index builds share maintenance_work_mem through /dev/shm. Docker's
     # 64 MB default makes the HNSW build fail ("could not resize shared memory
     # segment"), so leave room for the 2 GB that `make embed` asks for.
     shm_size: 3gb
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-papergraph}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-papergraph}
-      POSTGRES_DB: ${POSTGRES_DB:-papergraph}
+      POSTGRES_USER: papergraph
+      POSTGRES_PASSWORD: papergraph
+      POSTGRES_DB: papergraph
     ports:
-      # Exposed so host processes (setup, the web app, psql) can connect. Set
-      # DB_PORT in .env if 5432 is taken, e.g. by a local Postgres install.
-      - "${DB_PORT:-5432}:5432"
+      - "5432:5432"  # lets programs outside Docker (the app, make embed) connect
     volumes:
-      - pgdata:/var/lib/postgresql/data          # data survives `docker compose down`
-      - ./docker/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      # Rule of thumb: if the left side is a name (pgdata), it's linked to hidden Docker
+      # storage. If it's a path (./data), it's linked to that real folder on your Mac.
+      # Here, we want the database files to survive `docker compose down`, so we use a named volume.
+      # We mount a Docker volume (named pgdata). volume is plugged at that path . volume is like a USB drive, and the path is where the OS sees it.
+      - pgdata:/var/lib/postgresql/data          # data survives `docker compose down`, folder where Postgres stores its database files
     healthcheck:
       # "healthy" only once Postgres accepts connections, not merely when the container starts.
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -U papergraph"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -31,29 +36,12 @@ services:
       dockerfile: docker/api.Dockerfile
     environment:
       # Inside the compose network, the database's hostname is its service name.
-      DATABASE_URL: postgresql://${POSTGRES_USER:-papergraph}:${POSTGRES_PASSWORD:-papergraph}@db:5432/${POSTGRES_DB:-papergraph}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      DATABASE_URL: postgresql://papergraph:papergraph@db:5432/papergraph
     ports:
       - "8000:8000"
     depends_on:
       db:
         condition: service_healthy   # wait for the healthcheck, not just container start
-
-  # One-off batch job: `make ingest`. Same image as the api, different command.
-  # The "jobs" profile keeps it out of `docker compose up`.
-  ingest:
-    build:
-      context: .
-      dockerfile: docker/api.Dockerfile
-    profiles: ["jobs"]
-    command: ["python", "-m", "papergraph.ingest.load"]
-    environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-papergraph}:${POSTGRES_PASSWORD:-papergraph}@db:5432/${POSTGRES_DB:-papergraph}
-    volumes:
-      - ./data:/app/data:ro   # the 5 GB snapshot is mounted, never copied into the image
-    depends_on:
-      db:
-        condition: service_healthy
 
 volumes:
   pgdata:
