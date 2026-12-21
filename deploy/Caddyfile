@@ -1,0 +1,5 @@
+# Every visit to your domain goes to the api container, on its port 8000.
+# Caddy gets and renews the HTTPS certificate by itself.
+{$DOMAIN} {
+	reverse_proxy api:8000
+}

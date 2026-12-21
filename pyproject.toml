@@ -27,7 +27,18 @@ dev = [
 ]
 embed = [
     "sentence-transformers>=5.7,<6",
+    "torch>=2.15",
 ]
+
+# On Linux (the Docker image), install PyTorch without its NVIDIA GPU files: several GB
+# that a container on a Mac can't use. On the Mac itself, the normal version.
+[tool.uv.sources]
+torch = { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true  # only for torch
 
 [build-system]
 requires = ["hatchling"]
@@ -50,8 +61,7 @@ mypy_path = "src"
 packages = ["papergraph"]
 
 # The embed and bench groups (torch, sentence-transformers, pyarrow,
-# huggingface_hub) aren't installed in CI or the api image, and pgvector ships
-# no type hints.
+# huggingface_hub) aren't installed in CI, and pgvector ships no type hints.
 [[tool.mypy.overrides]]
 module = ["sentence_transformers", "torch", "pgvector.*", "pyarrow.*", "huggingface_hub"]
 ignore_missing_imports = true

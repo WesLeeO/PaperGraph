@@ -12,6 +12,7 @@ descriptions act as instructions.
 """
 
 import json
+import os
 from datetime import date
 from functools import lru_cache
 from typing import Literal
@@ -19,7 +20,7 @@ from typing import Literal
 from langchain_ollama import ChatOllama
 from pydantic import BaseModel, Field
 
-MODEL = "qwen3:8b"
+MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:8b")  # the server can choose a smaller one
 
 Venue = Literal[
     "NeurIPS", "ICML", "ICLR", "CVPR", "ICCV", "ECCV", "ACL", "ACL Findings", "EMNLP",
@@ -62,12 +63,14 @@ word embeddings before 2016 -> {{"topic": "word embeddings", "author": null, "ve
 robot grasping after 2018 -> {{"topic": "robot grasping", "author": null, "venues": [], "year_from": 2019, "year_to": null}}
 recent work on tokenization -> {{"topic": "tokenization", "author": null, "venues": [], "year_from": {last_year}, "year_to": null}}
 """  # noqa: E501
+OLLAMA_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
 
 llm = ChatOllama(
     model=MODEL,
     temperature=0,
     reasoning=False,
     keep_alive="30m",  # loading the model takes seconds: keep it between searches
+    base_url=OLLAMA_URL,
 ).with_structured_output(ParsedQuery, method="json_schema")
 
 

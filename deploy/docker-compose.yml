@@ -1,0 +1,67 @@
+# The server version. On the server: cd deploy, create .env from .env.example, then
+#   docker compose up -d --build
+# On your Mac, keep using the docker-compose.yml at the root of the project.
+name: papergraph
+
+services:
+  # The only door to the internet. Caddy receives every visit on ports 80 and 443,
+  # gets a free HTTPS certificate for your domain, and passes the requests to `api`.
+  caddy:
+    image: caddy:2
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    ports:
+      - "80:80"    # http: Caddy redirects it to https
+      - "443:443"  # https
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro  # ro: read-only, the container can't change it
+      - caddy_data:/data                     # the certificates, so they aren't requested again
+    restart: unless-stopped  # start again after a crash or a server reboot
+    depends_on:
+      - api
+
+  api:
+    build:
+      context: ..
+      dockerfile: docker/api.Dockerfile
+    environment:
+      DATABASE_URL: postgresql://papergraph:${POSTGRES_PASSWORD}@db:5432/papergraph
+      OLLAMA_HOST: http://ollama:11434  # the ollama container, by its service name
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
+    # No `ports`: only Caddy and the other containers can reach it.
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: paradedb/paradedb:0.28.2-pg16
+    command: ["postgres", "-c", "shared_preload_libraries=pg_search,pg_cron,pg_stat_statements",
+              "-c", "paradedb.planner_warnings=off"]
+    shm_size: 3gb
+    environment:
+      POSTGRES_USER: papergraph
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: papergraph
+    # No `ports`: the database is never reachable from the internet.
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U papergraph"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # The LLM. A server without a GPU runs it on the CPU: pick a small model in .env.
+  # Download it once: docker compose exec ollama ollama pull <model>
+  ollama:
+    image: ollama/ollama
+    volumes:
+      - ollama:/root/.ollama  # the downloaded models
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  caddy_data:
+  ollama:

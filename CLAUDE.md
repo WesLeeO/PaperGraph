@@ -104,15 +104,24 @@ src/papergraph/
   embed.py       computes the missing embeddings
   evals/         litsearch (loads it), metrics, evaluate, compare, parser
 tests/           unit tests; test_live.py needs the database and models
+deploy/          the server's compose file, Caddyfile and .env.example
 data/            downloads and backups (gitignored)
 reports/         past studies and eval runs
 ```
 
 ## Docker
 
-`docker compose` services: `db` (paradedb/paradedb: Postgres 16 + both extensions,
-healthcheck, named volume) and `api` (multi-stage build, non-root user). Docker on macOS
-can't use the Apple GPU, so the models run on the host: use `make serve` to really search.
+`docker compose up` runs the whole app at http://localhost:8000, with Ollama running on the
+host. Services: `db` (paradedb/paradedb: Postgres 16 + both extensions, healthcheck, named
+volume) and `api` (multi-stage build, non-root user, CPU-only PyTorch). `api` reaches Ollama
+at `host.docker.internal`; the embedding model is inside the image. After a code change:
+`docker compose up --build`.
+
+`deploy/` is the server version (e.g. AWS EC2): Caddy for HTTPS is the only open door,
+plus an `ollama` container, `restart: unless-stopped` and secrets in `deploy/.env`.
+
+Containers on macOS can't use the GPU, so develop and embed on the host: `make serve` (port
+8080), `make embed`.
 
 ## Commands
 

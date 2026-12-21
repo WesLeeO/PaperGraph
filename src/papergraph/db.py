@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 
+# postgre sql adaptor for python.
 import psycopg
 
 URL = os.environ.get("DATABASE_URL", "postgresql://papergraph:papergraph@localhost:5432/papergraph")

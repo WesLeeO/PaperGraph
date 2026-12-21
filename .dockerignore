@@ -1,5 +1,5 @@
 # Keep the build context small and secrets out of images.
-.env
+**/.env
 .git
 .venv
 data

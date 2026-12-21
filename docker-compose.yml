@@ -37,6 +37,9 @@ services:
     environment:
       # Inside the compose network, the database's hostname is its service name.
       DATABASE_URL: postgresql://papergraph:papergraph@db:5432/papergraph
+      # Ollama runs on the Mac, to use its GPU. In a container, "localhost" is the
+      # container itself; this special name is the computer Docker runs on.
+      OLLAMA_HOST: http://host.docker.internal:11434
     ports:
       - "8000:8000"
     depends_on:
