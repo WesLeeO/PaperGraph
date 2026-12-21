@@ -1,6 +1,7 @@
 # The web app, with the embedding model inside. docker-compose.yml builds it.
 FROM python:3.12-slim
-COPY --from=ghcr.io/astral-sh/uv:0.6.10 /uv /usr/local/bin/uv # destination from source from uv image
+COPY --from=ghcr.io/astral-sh/uv:0.6.10 /uv /usr/local/bin/uv 
+# destination from source from uv image
 WORKDIR /app
 
 # Docker saves the result of each step, and on the next build reruns only from the
